@@ -1,7 +1,7 @@
 // 用户数据模型和状态管理（带持久化）
 import dataPreferences from '@ohos.data.preferences'
 import common from '@ohos.app.ability.common'
-import fs from '@ohos.file.fs'
+import { fileIo as fs } from '@kit.CoreFileKit'
 
 // 性别枚举
 export enum Gender {
@@ -322,74 +322,44 @@ export class UserState {
       return false
     }
 
+    const user: UserAccount | undefined = this.userList.find(u => u.username === this.username)
+    if (!user) {
+      return false
+    }
+
     try {
-      // 获取应用文件目录
-      const filesDir = this.context.filesDir
-      const avatarDir = `${filesDir}/${UserState.AVATAR_DIR}`
-
-      // 确保头像目录存在
-      try {
-        if (!fs.accessSync(avatarDir)) {
-          fs.mkdirSync(avatarDir)
-        }
-      } catch (e) {
-        fs.mkdirSync(avatarDir)
+      const avatarDir: string = `${this.context.filesDir}/${UserState.AVATAR_DIR}`
+      const avatarFilePath: string = `${avatarDir}/avatar_${user.username}_${Date.now()}.jpg`
+      const dirExists: boolean = await fs.access(avatarDir).catch((): boolean => false)
+      if (!dirExists) {
+        await fs.mkdir(avatarDir)
       }
 
-      // 生成头像文件名（使用用户名）
-      const avatarFileName = `avatar_${this.username}_${Date.now()}.jpg`
-      const avatarFilePath = `${avatarDir}/${avatarFileName}`
-
-      // 从URI读取图片文件并复制到应用目录
-      // 简化方案：直接保存URI，UI层通过Image组件可以直接显示URI
-      // 这样可以避免复杂的文件复制操作，同时保持功能完整性
+      let avatarPath: string = avatarFilePath
       try {
-        // 尝试使用 fs.copyFile 复制文件（如果URI是文件路径）
-        try {
-          fs.copyFileSync(imageUri, avatarFilePath)
-        } catch (copyError) {
-          // 如果复制失败（可能是content:// URI），则直接保存URI
-          // Image组件可以处理URI格式
-          this.avatarPath = imageUri
-          const user = this.userList.find(u => u.username === this.username)
-          if (user) {
-            user.avatarPath = imageUri
-          }
-          await this.saveUserList()
-          return true
-        }
-      } catch (e) {
-        console.error('Failed to copy avatar file:', e)
-        // 失败时也保存URI，确保功能可用
-        this.avatarPath = imageUri
-        const user = this.userList.find(u => u.username === this.username)
-        if (user) {
-          user.avatarPath = imageUri
-        }
-        await this.saveUserList()
-        return true
+        await fs.copyFile(imageUri, avatarFilePath)
+      } catch (copyError) {
+        // 无法复制时仍使用选择器返回的 URI
+        avatarPath = imageUri
       }
 
-      // 删除旧头像（如果存在）
-      const user = this.userList.find(u => u.username === this.username)
-      if (user && user.avatarPath) {
+      const oldAvatarPath: string | undefined = user.avatarPath
+      user.avatarPath = avatarPath
+      // 等待文件操作期间可能已切换账号
+      if (this.username === user.username) {
+        this.avatarPath = avatarPath
+      }
+      await this.saveUserList()
+
+      // 仅在复制成功后清理应用目录内的旧头像
+      if (avatarPath === avatarFilePath && oldAvatarPath && oldAvatarPath !== avatarPath &&
+        oldAvatarPath.startsWith(`${avatarDir}/`)) {
         try {
-          if (fs.accessSync(user.avatarPath)) {
-            fs.unlinkSync(user.avatarPath)
-          }
+          await fs.unlink(oldAvatarPath)
         } catch (e) {
           // 忽略删除错误
         }
       }
-
-      // 更新用户信息
-      if (user) {
-        user.avatarPath = avatarFilePath
-      }
-      this.avatarPath = avatarFilePath
-
-      // 保存到存储
-      await this.saveUserList()
       return true
     } catch (error) {
       console.error('Failed to update avatar:', error)

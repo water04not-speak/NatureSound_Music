@@ -93,6 +93,7 @@ export struct UserProfile {
           .width('100%')
           .padding({ top: 24, bottom: 12 })
           .alignItems(HorizontalAlign.Center)
+          .enabled(!this.isSaving)
           .onClick(() => {
             this.selectAvatar()
           })
